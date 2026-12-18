@@ -1,0 +1,31 @@
+diff --git a/internal/provider/codex_request.go b/internal/provider/codex_request.go
+--- a/internal/provider/codex_request.go
++++ b/internal/provider/codex_request.go
+@@ -510,6 +510,10 @@
+ 	return body
+ }
+ 
++// One policy for the Codex upstream, including models added after startup.
++// Only explicit false opts out; leave the original behavior as the default.
++var injectCodexBase = !strings.EqualFold(strings.TrimSpace(os.Getenv("MAGPIE_CODEX_INJECT_BASE_INSTRUCTIONS")), "false")
++
+ // codexBodyOf is codexBody's request from the body's decoded object, or
+ // nil if it can't be encoded.
+ func codexBodyOf(m map[string]any) []byte {
+@@ -551,10 +555,14 @@
+ 	// to it sent the prompt twice, ~4K more input tokens a request
+ 	lite := strings.TrimSpace(own) == "" && codexLite(m, input)
+ 	codex := ""
+-	if !lite {
++	if !lite && !injectCodexBase {
++		// Full requests require a string even if the client omitted it.
++		// Keep client instructions at the top level, not duplicated in input.
++		m["instructions"] = own
++	} else if !lite {
+ 		codex = codexInstructions(model)
+ 	}
+-	if strings.TrimSpace(own) != "" {
++	if injectCodexBase && strings.TrimSpace(own) != "" {
+ 		if firstLine(own) == firstLine(codex) {
+ 			codex = own
+ 		} else {
