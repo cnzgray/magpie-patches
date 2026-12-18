@@ -118,6 +118,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       packages: write
     env:
       VERSION: ${{ needs.validate.outputs.version }}
@@ -142,7 +143,9 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
           docker tag "$IMAGE_ID" "$IMAGE:candidate"
-          docker push "$IMAGE:candidate"
+          # Unraid's classic image store compares the platform config digest, not an OCI index.
+          docker push --platform linux/amd64 "$IMAGE:candidate"
           docker tag "$IMAGE_ID" "$IMAGE:$VERSION"
-          docker push "$IMAGE:$VERSION"
+          docker push --platform linux/amd64 "$IMAGE:$VERSION"
+          docker manifest inspect "$IMAGE:candidate" | jq -e '.config.digest | test("^sha256:[0-9a-f]{64}$")'
           echo "$IMAGE:$VERSION ($IMAGE_ID)" >> "$GITHUB_STEP_SUMMARY"
