@@ -1,6 +1,33 @@
 # magpie-patches
 
-基于 [yetone/magpie](https://github.com/yetone/magpie) 官方源码和 Dockerfile 构建私有候选。唯一功能是可选关闭 Codex 上游的基础指令注入。运行容器时设置 `MAGPIE_CODEX_INJECT_BASE_INSTRUCTIONS=false`；不设置沿用官方行为。不要同时使用旧的提示词缓存只读挂载。
+基于 [yetone/magpie](https://github.com/yetone/magpie) 官方源码和 Dockerfile 构建的非官方镜像。只维护一个补丁：当 omp 等客户端已提供开发者指令时，可以关闭网关额外注入的 Codex 基础指令，避免重复占用上下文。
+
+## 拉取镜像
+
+[GitHub Container Registry](https://github.com/users/cnzgray/packages/container/magpie-patches) 提供公开的 `linux/amd64` 镜像，无需登录。拉取最新候选并在断网临时容器中查看版本：
+
+```bash
+docker pull ghcr.io/cnzgray/magpie-patches:candidate
+docker run --rm --network none ghcr.io/cnzgray/magpie-patches:candidate --version
+```
+
+`candidate` 会随新构建更新。需要固定版本时，从镜像页面选择形如 `0.1.6661-p80adcaf32dbd` 的标签；需要精确复现时，使用 `docker pull` 输出的 `sha256` 摘要固定镜像。
+
+## 关闭 Codex 基础指令注入
+
+在 Docker 容器或 Unraid 模板中添加以下环境变量，重新创建容器后生效：
+
+```env
+MAGPIE_CODEX_INJECT_BASE_INSTRUCTIONS=false
+```
+
+此设置覆盖内置 Codex 上游的所有模型，包括后续新增的模型。Full 请求保留一份客户端顶层 `instructions`，缺失时补空字符串；Lite 请求不补这个字段。未设置或设为 `true` 时沿用官方行为。关闭注入时请移除旧的提示词缓存只读挂载。
+
+## 每日构建与更新
+
+[GitHub Actions](https://github.com/cnzgray/magpie-patches/actions/workflows/magpie-ci.yml) 每天北京时间 04:17 检查上游稳定版。与固定基线相同或已发布相同版本、提交和补丁组合时跳过构建。新候选通过补丁回归、容器版本和镜像 ID 校验后才会发布。
+
+本项目的 Unraid 主机每天 06:00 [拉取并校验候选](scripts/pull-candidate.sh)，**不会自动替换正在运行的容器**。CI 失败时，Orca Bot 对临时故障最多重试两次，代码修复通过验证后提交 PR，由人工合并。详见 [CI/CD](CI-CD.md) 和 [失败处理](CI-FAILURE.md)。
 
 ## 本地验证
 
@@ -12,7 +39,7 @@ scripts/upstream.sh --latest    # 仅打印稳定版 tag 和提交
 ./verify.sh --tag v0.1.6650     # 指定其他版本，不改基线
 ```
 
-## 构建候选
+## 自行构建
 
 以下两种方式任选一种，可追加 `--tag vX.Y.Z`。远端只需要 Docker 和免交互 SSH；本地先跑回归，再通过 SSH 传递打好补丁的源码，不传仓库、认证或生产配置。
 
