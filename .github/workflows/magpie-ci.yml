@@ -50,6 +50,10 @@ jobs:
         with:
           go-version-file: ${{ runner.temp }}/magpie-toolchain/go.mod
           cache: false
+      - name: Install Linux fontconfig headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev pkg-config
       - name: Validate pinned revision
         if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: ./verify.sh
