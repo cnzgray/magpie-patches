@@ -27,7 +27,7 @@ MAGPIE_CODEX_INJECT_BASE_INSTRUCTIONS=false
 
 [GitHub Actions](https://github.com/cnzgray/magpie-patches/actions/workflows/magpie-ci.yml) 每 2 小时检查一次上游稳定版（北京时间 00:17、02:17，依此类推至 22:17）。与固定基线相同或已发布相同版本、提交和补丁组合时跳过构建。新候选通过补丁回归、容器版本和镜像 ID 校验后才会发布。
 
-本项目的 Unraid 主机每天 06:00 [拉取并校验候选](scripts/pull-candidate.sh)，**不会自动替换正在运行的容器**。CI 失败时，Orca Bot 对临时故障最多重试两次，代码修复通过验证后提交 PR，由人工合并。详见 [CI/CD](CI-CD.md) 和 [失败处理](CI-FAILURE.md)。
+本项目的 Unraid 主机每天 06:00 通过 User Scripts `magpie_autoupdate` 校验候选并自动更新单个 `magpie` 容器。[只拉取校验](scripts/pull-candidate.sh) 供手动使用，不另设定时任务。CI 失败时，Orca Bot 对临时故障最多重试两次，代码修复通过验证后提交 PR，由人工合并。详见 [CI/CD](CI-CD.md) 和 [失败处理](CI-FAILURE.md)。
 
 ## 本地验证
 
