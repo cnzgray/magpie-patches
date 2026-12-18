@@ -1,0 +1,81 @@
+name: Magpie validation and candidate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: magpie-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve upstream revision
+        id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r pinned pinned_sha < upstream.version
+          tag=$pinned
+          sha=$pinned_sha
+          candidate=false
+          if [[ $GITHUB_EVENT_NAME == schedule || $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            read -r tag sha < <(scripts/upstream.sh --latest)
+            if [[ $tag != "$pinned" || $sha != "$pinned_sha" ]]; then candidate=true; fi
+          fi
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/magpie-toolchain"
+          curl -fsSL "https://raw.githubusercontent.com/yetone/magpie/$sha/go.mod" -o "$RUNNER_TEMP/magpie-toolchain/go.mod"
+          if [[ $candidate == false && ( $GITHUB_EVENT_NAME == schedule || $GITHUB_EVENT_NAME == workflow_dispatch ) ]]; then
+            echo 'No upstream revision change.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ runner.temp }}/magpie-toolchain/go.mod
+          cache: false
+      - name: Validate pinned revision
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        run: ./verify.sh
+      - name: Build and validate candidate
+        if: steps.upstream.outputs.candidate == 'true'
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
+          SHA: ${{ steps.upstream.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./verify.sh --tag "$TAG" --build
+          pin="$TAG $SHA"
+          digest=$({ echo "$pin"; shasum -a 256 patches/*.patch; } | shasum -a 256 | cut -d' ' -f1)
+          receipt="releases/${TAG#v}-p${digest:0:12}.txt"
+          grep -Fx "upstream $pin" "$receipt"
+          image=$(awk '$1 == "image" {print $2}' "$receipt")
+          image_id=$(awk '$1 == "image" {print $3}' "$receipt")
+          [[ $image == "magpie-local:${TAG#v}-p${digest:0:12}" && $image_id =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ $(docker image inspect --format '{{.Id}}' "$image") == "$image_id" ]]
+          mkdir -p "$RUNNER_TEMP/candidate"
+          docker save "$image" | gzip > "$RUNNER_TEMP/candidate/image.tar.gz"
+          cp "$receipt" "$RUNNER_TEMP/candidate/receipt.txt"
+      - uses: actions/upload-artifact@v4
+        if: steps.upstream.outputs.candidate == 'true'
+        with:
+          name: magpie-${{ steps.upstream.outputs.tag }}-${{ steps.upstream.outputs.sha }}
+          path: ${{ runner.temp }}/candidate/
+          retention-days: 7
