@@ -1,8 +1,10 @@
 # Magpie CI/CD
 
-GitHub Actions 在 main 更新和拉取请求时验证固定基线。每天北京时间 09:00 检查上游稳定版，发现变化后应用补丁、运行回归并构建候选镜像。也可手动运行工作流进行同样检查。
+GitHub Actions 在 main 更新和拉取请求时验证固定基线。每天北京时间 04:17 检查上游稳定版，和基线相同或已发布相同版本、提交及补丁组合时跳过构建。手动运行可重建与基线不同的候选。
 
 候选镜像以工作流制品保存七天，包含镜像压缩包和回执。回执记录上游提交、源码与补丁摘要、镜像 ID。检查失败时工作流失败。候选构建不会改变固定基线或生产容器。
+
+只有 main 定时或手动运行的独立发布任务可写入私有 `ghcr.io/cnzgray/magpie-patches`，发布 `candidate` 和版本标签。Unraid 北京时间 06:00 运行 `bash scripts/pull-candidate.sh` 的本地副本，使用 Docker 的 GHCR 读取权限，对比远端清单和本地镜像 ID。查看系统日志 `magpie-candidate`。不启动镜像、不改生产标签；旧 `magpie_autoupdate` 保持禁用。若定时构建延迟，可稍后手动重复拉取。
 
 ## Unraid 部署阶段
 

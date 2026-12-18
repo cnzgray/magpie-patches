@@ -5,27 +5,34 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: '0 1 * * *'
+    - cron: '17 20 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: magpie-${{ github.event_name }}-${{ github.ref }}
+  group: magpie-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'candidate' || github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   validate:
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.upstream.outputs.version }}
+      image_id: ${{ steps.build.outputs.image_id }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Resolve upstream revision
         id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -35,22 +42,39 @@ jobs:
           candidate=false
           if [[ $GITHUB_EVENT_NAME == schedule || $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
             read -r tag sha < <(scripts/upstream.sh --latest)
-            if [[ $tag != "$pinned" || $sha != "$pinned_sha" ]]; then candidate=true; fi
+            if [[ $tag == "$pinned" && $sha == "$pinned_sha" ]]; then
+              echo 'No upstream revision change.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            candidate=true
           fi
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
+          if [[ $candidate == true ]]; then
+            digest=$({ echo "$tag $sha"; shasum -a 256 patches/*.patch; } | shasum -a 256 | cut -d' ' -f1)
+            version=${tag#v}-p${digest:0:12}
+            if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+              export DOCKER_CONFIG="$RUNNER_TEMP/registry-read"
+              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+              if docker manifest inspect "ghcr.io/cnzgray/magpie-patches:$version" >/dev/null; then
+                echo "Already published: $version" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              docker logout ghcr.io
+            fi
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/magpie-toolchain"
           curl -fsSL "https://raw.githubusercontent.com/yetone/magpie/$sha/go.mod" -o "$RUNNER_TEMP/magpie-toolchain/go.mod"
-          if [[ $candidate == false && ( $GITHUB_EVENT_NAME == schedule || $GITHUB_EVENT_NAME == workflow_dispatch ) ]]; then
-            echo 'No upstream revision change.' >> "$GITHUB_STEP_SUMMARY"
-          fi
       - uses: actions/setup-go@v5
+        if: steps.upstream.outputs.tag != ''
         with:
           go-version-file: ${{ runner.temp }}/magpie-toolchain/go.mod
           cache: false
       - name: Install Linux fontconfig headers
+        if: steps.upstream.outputs.tag != ''
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev pkg-config
@@ -58,21 +82,24 @@ jobs:
         if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: ./verify.sh
       - name: Build and validate candidate
+        id: build
         if: steps.upstream.outputs.candidate == 'true'
         env:
           TAG: ${{ steps.upstream.outputs.tag }}
           SHA: ${{ steps.upstream.outputs.sha }}
+          VERSION: ${{ steps.upstream.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           ./verify.sh --tag "$TAG" --build
           pin="$TAG $SHA"
-          digest=$({ echo "$pin"; shasum -a 256 patches/*.patch; } | shasum -a 256 | cut -d' ' -f1)
-          receipt="releases/${TAG#v}-p${digest:0:12}.txt"
+          receipt="releases/$VERSION.txt"
           grep -Fx "upstream $pin" "$receipt"
           image=$(awk '$1 == "image" {print $2}' "$receipt")
           image_id=$(awk '$1 == "image" {print $3}' "$receipt")
-          [[ $image == "magpie-local:${TAG#v}-p${digest:0:12}" && $image_id =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ $image == "magpie-local:$VERSION" && $image_id =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
           [[ $(docker image inspect --format '{{.Id}}' "$image") == "$image_id" ]]
           mkdir -p "$RUNNER_TEMP/candidate"
           docker save "$image" | gzip > "$RUNNER_TEMP/candidate/image.tar.gz"
@@ -80,6 +107,42 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.upstream.outputs.candidate == 'true'
         with:
-          name: magpie-${{ steps.upstream.outputs.tag }}-${{ steps.upstream.outputs.sha }}
+          name: magpie-${{ steps.upstream.outputs.version }}
+          compression-level: 0
           path: ${{ runner.temp }}/candidate/
           retention-days: 7
+
+  publish:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.validate.outputs.image_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      IMAGE_ID: ${{ needs.validate.outputs.image_id }}
+      IMAGE: ghcr.io/cnzgray/magpie-patches
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: magpie-${{ needs.validate.outputs.version }}
+      - name: Verify image identity
+        run: |
+          set -euo pipefail
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-p[0-9a-f]{12}$ && $IMAGE_ID =~ ^sha256:[0-9a-f]{64}$ ]]
+          grep -Fx "image magpie-local:$VERSION $IMAGE_ID" receipt.txt
+          docker load -i image.tar.gz
+          [[ $(docker image inspect --format '{{.Id}}' "magpie-local:$VERSION") == "$IMAGE_ID" ]]
+      - name: Publish private candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker tag "$IMAGE_ID" "$IMAGE:candidate"
+          docker push "$IMAGE:candidate"
+          docker tag "$IMAGE_ID" "$IMAGE:$VERSION"
+          docker push "$IMAGE:$VERSION"
+          echo "$IMAGE:$VERSION ($IMAGE_ID)" >> "$GITHUB_STEP_SUMMARY"
