@@ -26,7 +26,7 @@ jobs:
       version: ${{ steps.upstream.outputs.version }}
       image_id: ${{ steps.build.outputs.image_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Resolve upstream revision
@@ -68,7 +68,7 @@ jobs:
           echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/magpie-toolchain"
           curl -fsSL "https://raw.githubusercontent.com/yetone/magpie/$sha/go.mod" -o "$RUNNER_TEMP/magpie-toolchain/go.mod"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         if: steps.upstream.outputs.tag != ''
         with:
           go-version-file: ${{ runner.temp }}/magpie-toolchain/go.mod
@@ -104,7 +104,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/candidate"
           docker save "$image" | gzip > "$RUNNER_TEMP/candidate/image.tar.gz"
           cp "$receipt" "$RUNNER_TEMP/candidate/receipt.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: steps.upstream.outputs.candidate == 'true'
         with:
           name: magpie-${{ steps.upstream.outputs.version }}
@@ -125,7 +125,7 @@ jobs:
       IMAGE_ID: ${{ needs.validate.outputs.image_id }}
       IMAGE: ghcr.io/cnzgray/magpie-patches
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: magpie-${{ needs.validate.outputs.version }}
       - name: Verify image identity
