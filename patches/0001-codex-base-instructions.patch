@@ -12,7 +12,7 @@ diff --git a/internal/provider/codex_request.go b/internal/provider/codex_reques
  // codexBodyOf is codexBody's request from the body's decoded object, or
  // nil if it can't be encoded.
  func codexBodyOf(m map[string]any) []byte {
-@@ -551,10 +555,14 @@
+@@ -551,7 +555,12 @@
  	// to it sent the prompt twice, ~4K more input tokens a request
  	lite := strings.TrimSpace(own) == "" && codexLite(m, input)
  	codex := ""
@@ -21,11 +21,8 @@ diff --git a/internal/provider/codex_request.go b/internal/provider/codex_reques
 +		// Full requests require a string even if the client omitted it.
 +		// Keep client instructions at the top level, not duplicated in input.
 +		m["instructions"] = own
++		own = ""
 +	} else if !lite {
  		codex = codexInstructions(model)
  	}
--	if strings.TrimSpace(own) != "" {
-+	if injectCodexBase && strings.TrimSpace(own) != "" {
- 		if firstLine(own) == firstLine(codex) {
- 			codex = own
- 		} else {
+ 	if strings.TrimSpace(own) != "" {
